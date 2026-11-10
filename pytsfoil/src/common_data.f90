@@ -82,6 +82,8 @@ module common_data
     real :: X(NMP_plus2) = 0.0, Y(NMP_plus2) = 0.0  ! Mesh coordinate arrays
     real :: XDIFF(N_MESH_POINTS) = 0.0, YDIFF(N_MESH_POINTS) = 0.0 ! mesh derivative arrays
 
+    real :: WALL_VELOCITY(N_MESH_POINTS) = 0.0 ! Scaled external normal velocity at airfoil nodes
+
     ! Airfoil arrays
     real :: VOL = 0.0
     integer :: NFOIL = 0  ! Number of points on airfoil
@@ -164,6 +166,7 @@ contains
         XDIFF = 0.0
         YDIFF = 0.0
     
+        WALL_VELOCITY = 0.0
         VOL = 0.0
         NFOIL = 0
 

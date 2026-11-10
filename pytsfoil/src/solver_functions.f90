@@ -19,7 +19,7 @@ contains
     subroutine SETBC(IJUMP)
         use common_data, only: IMIN, IMAX, IUP, IDOWN, JMIN, JMAX, JTOP, JBOT
         use common_data, only: ILE, ITE, FXL, FXU
-        use common_data, only: AK, ALPHA
+        use common_data, only: AK, ALPHA, WALL_VELOCITY
         use solver_data, only: CYYBLU, CYYBUD, FXLBC, FXUBC, WSLP
         implicit none
         integer, intent(in) :: IJUMP
@@ -56,8 +56,8 @@ contains
         do N = 1, NFOIL
             I = I - 1
             IF1 = IF1 - KSTEP
-            FXLBC(I) = CYYBLU * (FXL(IF1) - ALPHA + WSLP(I,2))
-            FXUBC(I) = CYYBUD * (FXU(IF1) - ALPHA + WSLP(I,1))
+            FXLBC(I) = CYYBLU * (FXL(IF1) - ALPHA - WALL_VELOCITY(IF1) + WSLP(I,2))
+            FXUBC(I) = CYYBUD * (FXU(IF1) - ALPHA - WALL_VELOCITY(IF1) + WSLP(I,1))
         end do
 
     end subroutine SETBC

@@ -117,6 +117,7 @@ class PyTSFoil(object):
         self.airfoil = {'file': airfoil_file, 'coordinates': airfoil_coordinates}
         self.mesh = {}
         self.data_summary = {}
+        self.wall_velocity = None
 
         # The directory for Fortran output files (smry.out, tsfoil2.out)
         if work_dir is None:
@@ -500,6 +501,14 @@ class PyTSFoil(object):
 
         self.compute_geometry_derivatives()
 
+        # External normal velocity at the airfoil mesh points, scaled by thickness like the surface slopes
+        if self.wall_velocity is not None:
+            x, w = self.wall_velocity
+            nfoil = self.mesh['nfoil']
+            tsf.common_data.wall_velocity[:nfoil] = (
+                np.interp(self.mesh['xx_airfoil'], x, w) / self.airfoil['t_max']
+            )
+
         # Compute finite difference coefficients
         tsf.solver_base.difcoe()
 
@@ -582,8 +591,11 @@ class PyTSFoil(object):
         # Check parameters
         if self.config['EMACH'] < 0.5 or self.config['EMACH'] > 2.0:
             raise ValueError("EMACH must be between 0.5 and 2.0")
-        if self.config['ALPHA'] < -9.0 or self.config['ALPHA'] > 9.0:
-            raise ValueError("ALPHA must be between -9.0 and 9.0")
+        incidence = self.config['ALPHA']
+        if self.wall_velocity is not None:
+            incidence = incidence + self.wall_velocity[1] * 57.29578
+        if np.max(np.abs(incidence)) > 9.0:
+            raise ValueError("Wall incidence must be between -9.0 and 9.0 degrees")
         if self.config['NWDGE'] > 0 and self.config['EMACH'] > 1.0:
             raise ValueError("NWDGE must be 0 if EMACH <= 1.0")
          

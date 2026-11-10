@@ -27,7 +27,8 @@ def run_airfoil_analysis(airfoil_coordinates: np.ndarray,
             flag_TEC: bool = True,
             flag_CFS: bool = True,
             flag_DCC: bool = True,
-            configs: Dict[str, Any] = {}
+            configs: Dict[str, Any] = {},
+            wall_velocity: tuple[np.ndarray, np.ndarray] | None = None
             ) -> Dict[str, Any]:
     '''
     Run a transonic airfoil analysis with recommended default settings.
@@ -100,6 +101,10 @@ def run_airfoil_analysis(airfoil_coordinates: np.ndarray,
         **Directory keys**:
           ``work_dir``   - working directory for Fortran solver I/O
           ``output_dir`` - directory for Python output files (cpxs.dat, etc.)
+
+    wall_velocity : tuple of arrays, optional
+        Chord fractions and external normal velocity divided by the section
+        freestream speed. Positive velocity increases the local incidence.
 
     Returns
     -------
@@ -242,6 +247,7 @@ def run_airfoil_analysis(airfoil_coordinates: np.ndarray,
             output_dir=output_dir or work_dir,
         )
         ts.set_config(**tsd_cfg)
+        ts.wall_velocity = wall_velocity
 
         # Always run a full inviscid TSD baseline first (same pattern as the
         # example scripts).  This gives a clean reference solution and lets

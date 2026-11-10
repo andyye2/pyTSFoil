@@ -62,7 +62,7 @@ contains
     ! Computes V = DP/DY at point I,J
     function PY(I, J) result(result_py)
         use common_data, only: JMIN, JMAX, JUP, JLOW, ILE, ITE
-        use common_data, only: YDIFF, ALPHA, FXU, FXL
+        use common_data, only: YDIFF, ALPHA, FXU, FXL, WALL_VELOCITY
         use solver_data, only: P, PJUMP
         implicit none
         integer, intent(in) :: I, J
@@ -91,7 +91,7 @@ contains
             else
                 ! I,J is under airfoil. Use derivative boundary condition
                 IC = I - ILE + 1
-                result_py = 0.5 * (FXL(IC) - ALPHA + VMINUS)
+                result_py = 0.5 * (FXL(IC) - ALPHA - WALL_VELOCITY(IC) + VMINUS)
             end if
             return
 
@@ -108,7 +108,7 @@ contains
                 result_py = 0.5*((P(JUP,I) - PJUMP(I) - P(JLOW,I)) * YDIFF(JUP) + VPLUS)
             else
                 IC = I - ILE + 1
-                result_py = 0.5 * (VPLUS + FXU(IC) - ALPHA)
+                result_py = 0.5 * (VPLUS + FXU(IC) - ALPHA - WALL_VELOCITY(IC))
             end if
             return
             
