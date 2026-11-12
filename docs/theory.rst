@@ -859,6 +859,29 @@ and 10 toward the measurements but predicts trailing-edge separation
 (:math:`H` 6 to 8) where AR-138 measures :math:`H \approx 2.3`, and case 6
 drops to 0.685 (measured 0.728).
 
+Transpiration form of the displacement condition
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``use_transpiration=True`` transfers the displacement thickness as the
+equivalent-source (transpiration) velocity (Van Dalsem et al. 1987, eq. 9;
+Lock & Williams 1987)
+
+.. math::
+
+   \frac{v_w}{U_\infty} = \frac{1}{\rho_e}\frac{d}{ds}\left(\rho_e u_e \delta^*\right),
+
+with :math:`\rho_e` (isentropic) and :math:`u_e` scaled by the free stream,
+instead of the wall slope :math:`d\delta^*/dx`.  The two agree where
+:math:`\rho_e u_e = \rho_\infty U_\infty`; the transpiration form weights the
+displacement by the local mass flux, so it is stronger under the supersonic
+plateau and weaker where the edge flow is decelerated.  It is off by default:
+against SU2 RANS references (2D, ``Cases/CRM/results/mesh_25x6/diagnosis/rans2d``)
+it leaves RAE 2822 cases 6 and 9 nearly unchanged (:math:`c_l` +0.014, shock
++0.01c) and removes about 15% of the :math:`c_l` excess on a CRM section
+(strip 12 at :math:`c_l^{RANS}` = 1.01 and 0.80: 1.473 → 1.399 and
+1.249 → 1.190), but with Michel transition the coupling did not converge at
+either CRM point.
+
 Divergence Check Correction (DCC)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

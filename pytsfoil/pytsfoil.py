@@ -188,6 +188,7 @@ class PyTSFoil(object):
                         use_te_velocity: bool = False,
                         use_inverse: bool = False,
                         H_inverse: float = 1.5,
+                        use_transpiration: bool = False,
                         ) -> list:
         '''
         Viscous-inviscid coupling via IBL displacement-thickness wall-slope correction.
@@ -290,6 +291,10 @@ class PyTSFoil(object):
             continues through separation, so the H bound does not apply there.
         H_inverse : float
             Kinematic shape factor at which the inverse form takes over.
+        use_transpiration : bool
+            Whether to transfer the displacement thickness by the transpiration
+            velocity (1/ρ_e) d(ρ_e u_e δ*)/ds (Van Dalsem et al. 1987, eq. 9)
+            instead of the wall slope dδ*/dx; see ``IBL.wall_slope_correction``.
         Returns
         -------
         history : list[dict]
@@ -490,11 +495,13 @@ class PyTSFoil(object):
             upper['delta_star'] = dstar_u_relaxed
             lower['delta_star'] = dstar_l_relaxed
 
-            # Wall-slope corrections  ±d(δ*)/dx
+            # Wall-slope corrections  ±d(δ*)/dx, or the transpiration form
             slope_u = ibl.wall_slope_correction(
-                xx_foil, dstar_u_relaxed, upper['s'], upper=True)
+                xx_foil, dstar_u_relaxed, upper['s'], upper=True,
+                ue=upper['ue'] if use_transpiration else None, mach=mau_ibl if use_transpiration else None)
             slope_l = ibl.wall_slope_correction(
-                xx_foil, dstar_l_relaxed, lower['s'], upper=False)
+                xx_foil, dstar_l_relaxed, lower['s'], upper=False,
+                ue=lower['ue'] if use_transpiration else None, mach=mal_ibl if use_transpiration else None)
 
             # Smooth and clip slope corrections
             slope_u = IBL.clip_and_smooth_slope(slope_u, slope_smooth_sigma, slope_correction_max)

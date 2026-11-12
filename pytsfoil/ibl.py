@@ -218,6 +218,8 @@ class IBL(object):
                               delta_star: np.ndarray,
                               s:          np.ndarray,
                               upper:      bool = True,
+                              ue:         Optional[np.ndarray] = None,
+                              mach:       Optional[np.ndarray] = None,
                               ) -> np.ndarray:
         '''
         Wall-slope correction d(δ*)/dx for viscous-inviscid interaction.
@@ -230,18 +232,33 @@ class IBL(object):
         In pyTSFoil's thin-airfoil wall BC  (phi_y = dY/dx * phi_x), add
         this correction to dY/dx to account for the viscous displacement.
 
+        When the edge velocity and Mach number are given, the transpiration
+        (equivalent-source) form is used instead (Van Dalsem et al. 1987,
+        eq. 9; Lock & Williams 1987, PAS 24)::
+
+            v_w / U_inf = (1/ρ_e) d(ρ_e u_e δ*)/ds,   ρ_e, u_e scaled by ρ_inf, U_inf
+
+        which reduces to dδ*/ds where ρ_e u_e = ρ_inf U_inf.
+
         Parameters
         ----------
         xx         : (n,) x/c grid
         delta_star : (n,) displacement thickness from run()
         s          : (n,) arc-length from run()
         upper      : True for upper surface (+), False for lower (-)
+        ue         : (n,) edge velocity u_e/U_inf from run(), or None
+        mach       : (n,) edge Mach number given to run(), or None
 
         Returns
         -------
-        (n,) array  ±d(δ*)/dx
+        (n,) array  ±d(δ*)/dx, or the transpiration form
         '''
-        d_dstar_ds = np.gradient(delta_star, s)
+        if ue is not None and mach is not None:
+            g   = 0.5 * (self.gamma - 1.0)
+            rho = ((1.0 + g*self.M_inf**2) / (1.0 + g*np.asarray(mach)**2))**(1.0/(self.gamma - 1.0))
+            d_dstar_ds = np.gradient(rho * np.asarray(ue) * delta_star, s) / rho
+        else:
+            d_dstar_ds = np.gradient(delta_star, s)
         dx_ds      = np.gradient(xx, s)
         sign       = +1.0 if upper else -1.0
         return sign * d_dstar_ds * dx_ds

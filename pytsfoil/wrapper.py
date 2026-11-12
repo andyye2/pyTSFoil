@@ -17,7 +17,7 @@ _IBL_PARAM_KEYS = frozenset({
     'mach_smooth_sigma', 'slope_smooth_sigma', 'delta_star_max',
     'slope_correction_max', 'maxit_inner', 'i_outer_repair',
     'te_relax', 'x_blend_start', 'use_divergence_check', 'use_te_velocity',
-    'use_inverse', 'H_inverse'
+    'use_inverse', 'H_inverse', 'use_transpiration'
 })
 
 # Keys handled outside set_config()
