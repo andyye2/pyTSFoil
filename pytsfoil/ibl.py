@@ -610,6 +610,18 @@ class IBL(object):
         Skin friction via Ludwieg-Tillmann:  cf = 0.246 · 10^{-0.678H} · Re_θ^{-0.268}
         Auxiliary relation H₁(H): Head (1958) two-branch formula.
 
+        Compressibility (Green, Weeks & Brooman, ARC R&M 3791, Sec. 3.1): Head's
+        correlations hold for the kinematic shape factor H̄, "the analogue in
+        compressible flows for H at low speeds"; the shape factor H = δ*/θ in the
+        momentum integral and in δ* follows from Eq. (52) with recovery factor
+        r = 1 for integral quantities (Appendix A)::
+
+            H + 1 = (H̄ + 1) · (1 + r·Me²/5)
+
+        and the skin friction from the incompressible law by Eqs. (48)-(50)::
+
+            Fc · cf = cf_inc(H̄, FR · Re_θ),   Fc = (1 + 0.2 Me²)^½,   FR = 1 + 0.056 Me²
+
         Note on second-equation choice: the modern XFOIL/Drela approach uses the
         kinetic-energy integral equation with H* instead of Head's H₁ ODE. Head's
         method is simpler and sufficient for attached/mildly separated flow. A full
@@ -652,11 +664,12 @@ class IBL(object):
             th, H1th = y
             th    = max(min(th, 1.0), 1e-10)   # momentum thickness bounded: (0,1] chord
             H1    = max(H1th / th, 3.01)
-            _H    = self._H1_to_H(max(H1, H1_min))
+            _Hk   = self._H1_to_H(max(H1, H1_min))
             _ue   = float(_ue_f(t))
             _due  = float(_due_f(t))
             _Me   = float(_me_f(t))
-            _cf   = self._ludwieg_tillmann(_H, _ue * th / nu)
+            _H    = self._compressible_H(_Hk, _Me)
+            _cf   = self._compressible_cf(_Hk, _ue * th / nu, _Me)
             # Compressible von Kármán: (2 + H - Me²) instead of (2 + H)
             dth   = 0.5*_cf - (_H + 2.0 - _Me**2)*th/(_ue+1e-30)*_due
             # Head entrainment: d(θH₁)/ds = F(H₁) − (θH₁/ue)·due/ds
@@ -675,8 +688,9 @@ class IBL(object):
 
         th_t   = np.maximum(th_t, 1e-10)
         H1_t   = np.maximum(H1th_t / th_t, H1_min)
-        H_t    = np.vectorize(self._H1_to_H)(H1_t)
-        cf_t   = np.vectorize(self._ludwieg_tillmann)(H_t, ue_t * th_t / nu)
+        Hk_t   = np.vectorize(self._H1_to_H)(H1_t)
+        H_t    = self._compressible_H(Hk_t, me_t)
+        cf_t   = np.vectorize(self._compressible_cf)(Hk_t, ue_t * th_t / nu, me_t)
 
         theta[i_tr:] = th_t
         H[i_tr:]     = H_t
@@ -692,8 +706,9 @@ class IBL(object):
         for i in range(n - 1):
             ds    = s[i+1] - s[i]
             H1    = max(H1th[i] / th[i], 3.01)
-            _H    = IBL._H1_to_H(max(H1, H1_min))
-            _cf   = IBL._ludwieg_tillmann(_H, ue[i] * th[i] / nu)
+            _Hk   = IBL._H1_to_H(max(H1, H1_min))
+            _H    = IBL._compressible_H(_Hk, me[i])
+            _cf   = IBL._compressible_cf(_Hk, ue[i] * th[i] / nu, me[i])
             th[i+1]   = max(th[i] + ds*(0.5*_cf
                             - (_H + 2.0 - me[i]**2)*th[i]/(ue[i]+1e-30)*due_ds[i]),
                             1e-10)
@@ -725,6 +740,28 @@ class IBL(object):
             return max(H_b1, 1.05)
         # Branch 2: H ≥ 1.6
         return max(0.6778 + (1.5501 / dH1)**(1.0 / 3.064), 1.05)
+
+    @staticmethod
+    def _compressible_H(H_kinematic, Me):
+        '''
+        Calculate the shape factor H = δ*/θ from the kinematic shape factor H̄
+        (Green et al. R&M 3791 Eq. 52, recovery factor r = 1):
+
+        H = (H̄ + 1) · (1 + Me²/5) - 1
+        '''
+        return (H_kinematic + 1.0) * (1.0 + 0.2*np.asarray(Me)**2) - 1.0
+
+    @staticmethod
+    def _compressible_cf(H_kinematic: float, Re_theta: float, Me: float) -> float:
+        '''
+        Calculate the compressible skin friction from Ludwieg-Tillmann by the
+        transformation of Green et al. R&M 3791 Eqs. (48)-(50):
+
+        Fc · cf = cf_LT(H̄, FR · Re_θ),  Fc = (1 + 0.2 Me²)^½,  FR = 1 + 0.056 Me²
+        '''
+        Fc = np.sqrt(1.0 + 0.2*Me**2)
+        FR = 1.0 + 0.056*Me**2
+        return IBL._ludwieg_tillmann(H_kinematic, FR * Re_theta) / Fc
 
     @staticmethod
     def _ludwieg_tillmann(H: float, Re_theta: float) -> float:

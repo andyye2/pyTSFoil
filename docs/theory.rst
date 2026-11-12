@@ -437,6 +437,32 @@ where :math:`Re_\theta = u_e \theta / \nu`.  This formula is accurate for
 :math:`1.2 \lesssim H \lesssim 2.4` and
 :math:`10^3 \lesssim Re_\theta \lesssim 10^6`.
 
+Compressibility of the turbulent closure
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Head's correlations and the Ludwieg-Tillmann formula are incompressible.
+Following Green, Weeks & Brooman (ARC R&M 3791, Sec. 3.1), they are applied to
+the kinematic shape factor :math:`\bar H`, "the analogue in compressible flows
+for :math:`H` at low speeds"; the shape factor :math:`H = \delta^*/\theta` that
+enters the momentum integral :eq:`vk` and the displacement thickness follows
+from their Eq. (52) with recovery factor :math:`r = 1` for integral quantities,
+
+.. math::
+
+   H + 1 = (\bar H + 1)\left(1 + \frac{r M_e^2}{5}\right),
+
+and the skin friction from their Eqs. (48)-(50),
+
+.. math::
+
+   F_c\,c_f = c_{f,\rm LT}(\bar H,\ F_R\,Re_\theta), \qquad
+   F_c = (1 + 0.2 M_e^2)^{1/2}, \qquad F_R = 1 + 0.056 M_e^2.
+
+On RAE 2822 case 6 (AGARD AR-138, Table 6.9) the momentum thickness at
+:math:`x/c = 0.319` agrees with the measurement (0.00054 against 0.00051)
+while the incompressible :math:`H` is 1.38 against a measured 2.00; at the
+roof-top Mach number of about 1.15 the relation above gives 2.01.
+
 Displacement thickness
 ~~~~~~~~~~~~~~~~~~~~~~
 
