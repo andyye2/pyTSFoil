@@ -697,7 +697,10 @@ Fortran module before each warm-started TSD solve.
 Coupling algorithm
 ~~~~~~~~~~~~~~~~~~~
 
-The outer loop executes the following steps :math:`N_{\rm outer}` times:
+The outer loop repeats the following steps until :math:`c_l` varies by less
+than ``cl_tol_outer`` (max − min) over the last ``n_cl_window`` cycles, or for
+at most :math:`N_{\rm outer}` cycles.  A window rather than a per-cycle test
+also rejects a slow drift of less than the tolerance per cycle:
 
 .. list-table::
    :widths: 8 92
@@ -716,23 +719,50 @@ The outer loop executes the following steps :math:`N_{\rm outer}` times:
      - Run IBL on both surfaces: Thwaites → Michel → Head; obtain
        :math:`\delta^{*(k)}_u(x)` and :math:`\delta^{*(k)}_l(x)`.
    * - **5.**
-     - Clip :math:`\delta^* \le \delta^*_{\max}` and smooth
-       :math:`d\delta^*/dx` (σ = ``slope_smooth_sigma`` mesh points).
-   * - **6.**
-     - Compute slope correction :eq:`slope_correction` and apply
-       under-relaxation:
+     - Clip :math:`\delta^* \le \delta^*_{\max}`, repair a trailing-edge
+       blow-up, apply the trailing-edge correction and clip again, then
+       under-relax with the factor :math:`\omega_k`:
 
        .. math::
 
-          \text{FXU}^{(k)} = \omega_k\!\left[\frac{dY^+}{dx} +
-          \frac{d\delta^{*(k)}_u/dx}{\delta}\right]
-          + (1-\omega_k)\,\text{FXU}^{(k-1)},
+          \bar\delta^{*(k)} = \bar\delta^{*(k-1)}
+          + \omega_k\,\bigl(\delta^{*(k)} - \bar\delta^{*(k-1)}\bigr).
 
-       where the relaxation factor :math:`\omega_k` decreases linearly
-       from 1 to ``coupling_relax_final`` over the outer loop.
+       With ``coupling_relax_method='constant'``, :math:`\omega_k` is
+       ``coupling_relax``.  With ``'aitken'`` (default), the factor follows
+       Aitken's dynamic relaxation (Irons & Tuck 1969; Küttler & Wall 2008)
+       from the residuals :math:`r_k = \delta^{*(k)} - \bar\delta^{*(k-1)}`
+       of both surfaces:
+
+       .. math::
+
+          \omega_k = -\omega_{k-1}\,
+          \frac{r_{k-1}^{\mathsf T}(r_k - r_{k-1})}{\lVert r_k - r_{k-1}\rVert^2},
+
+       bounded by ``coupling_relax_min`` and ``coupling_relax``.  The factor
+       falls when successive residuals reverse, which damps the
+       cycle-to-cycle oscillation of the aft lower-surface δ\* on loaded
+       sections; a constant factor of 0.3 leaves those sections in a limit
+       cycle.  Unlike a factor that falls with :math:`k/N_{\rm outer}`, the
+       first cycles are relaxed too and the result does not depend on the
+       number of cycles.
+   * - **6.**
+     - Compute slope correction :eq:`slope_correction` from
+       :math:`\bar\delta^{*(k)}` and smooth it
+       (σ = ``slope_smooth_sigma`` mesh points).
    * - **7.**
      - Re-call ``SETBC`` to update the Fortran wall BC arrays
        ``FXUBC`` / ``FXLBC``.
+
+If the loop reaches :math:`N_{\rm outer}` cycles or a limit cycle, the cycle
+with the smallest change in :math:`c_l` is kept; ``ibl_converged`` and
+``ibl_dcl`` report this.  The viscous wedge must be off (``NWDGE = 0``),
+since it would overwrite the δ\* slope correction at the shock.
+
+In the turbulent region the shape factor is bounded by ``H_turbulent_max``
+(default 2.6, just above the range of the Ludwieg-Tillmann formula).  Without
+the bound the aft lower surface of loaded sections switches between attached
+and separated flow on successive cycles.
 
 Trailing-edge correction
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -750,7 +780,9 @@ over the region :math:`x \in [x_{\rm blend}, 1]`:
    \qquad
    w = \left(\frac{x - x_{\rm blend}}{1 - x_{\rm blend}}\right)^2,
 
-where :math:`x_{\rm blend}` is detected as the onset of the blow-up, and
+where :math:`x_{\rm blend}` is detected as the onset of the blow-up (searched
+for only aft of :math:`x/c = 0.9`, so that the δ\* rise at a shock is not
+mistaken for it), and
 :math:`\delta^*_{\rm model}` is a smooth extrapolation pinned to the IBL value
 at :math:`x_{\rm blend}`.  The parameter ``te_relax`` controls how strongly
 the model value is blended in.
@@ -758,7 +790,9 @@ the model value is blended in.
 Divergence Check Correction (DCC)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-For high Mach numbers or large angles of attack, the initial cold TSD solve
+Off by default (``flag_DCC=False``): its check reads a success flag that no
+solver step sets, so it restarts every case.  For high Mach numbers or large
+angles of attack, the initial cold TSD solve
 (at the full target AoA) may produce a diverged shock configuration.  The DCC
 strategy detects this and restarts the coupling from :math:`\alpha = 0`,
 ramping the angle of attack up over the outer iterations:
@@ -797,6 +831,15 @@ References
   Separation."
   *Proceedings of the Royal Society A*, 217, 478–507, 1953.
   *(Free-interaction length-scale formula, Eq.* :eq:`zeta_murman` *.)*
+
+* Irons, B.M., and Tuck, R.C.
+  "A Version of the Aitken Accelerator for Computer Iteration."
+  *International Journal for Numerical Methods in Engineering*, 1(3), 275–277, 1969.
+
+* Küttler, U., and Wall, W.A.
+  "Fixed-Point Fluid–Structure Interaction Solvers with Dynamic Relaxation."
+  *Computational Mechanics*, 43(1), 61–72, 2008.
+  *(Aitken relaxation of the δ\* coupling.)*
 
 * Cole, J.D.
   "Problems in Transonic Flow."
