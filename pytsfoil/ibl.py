@@ -140,6 +140,79 @@ class IBL(object):
             'laminar_mask': lam_mask,
         }
 
+    def run_inverse(self,
+                    s:          np.ndarray,
+                    ue:         np.ndarray,
+                    delta_star: np.ndarray,
+                    theta:      np.ndarray,
+                    H:          np.ndarray,
+                    i_start:    int,
+                    ) -> Dict[str, np.ndarray]:
+        '''
+        Turbulent boundary layer in inverse form from station ``i_start`` on:
+        δ*(s) is prescribed and the edge velocity is part of the solution, so the
+        march continues through separation, where the direct form is singular
+        (Carter, NASA TM-78690; Howlett, NASA TP-3197, "Viscous Equations for
+        Separated Flow").  The equations are those of the direct march: the
+        compressible momentum integral, Head's entrainment equation and the
+        compressible H(H̄) of Green et al. (R&M 3791 Eq. 52), with
+        H(H̄, Me)·θ = δ* closing the system; each step is implicit (backward
+        Euler) and solved by Newton's method.
+
+        Parameters
+        ----------
+        s, ue      : (n,) arc length and edge velocity of the direct solution (ue up to
+                     ``i_start`` is kept; downstream it is the initial guess)
+        delta_star : (n,) prescribed displacement thickness
+        theta, H   : (n,) direct solution, giving the state at ``i_start``
+        i_start    : first station of the inverse march
+
+        Returns
+        -------
+        dict with 'ue', 'theta', 'H', 'cf', 'delta_star' (n,) arrays
+        '''
+        g2 = 0.2
+        m0 = self.M_inf
+        nu = self.nu
+        def mach(u):   # isentropic edge Mach number from u_e / u_inf
+            return np.sqrt(u**2 * m0**2 / max(1.0 + g2 * m0**2 * (1.0 - u**2), 1e-6))
+        ue_v = np.asarray(ue, float).copy()
+        th   = np.asarray(theta, float).copy()
+        Hc   = np.asarray(H, float).copy()
+        cf   = np.zeros_like(th)
+        i0 = int(i_start)
+        Me0 = float(mach(ue_v[i0]))
+        Hk_prev = max((Hc[i0] + 1.0) / (1.0 + g2 * Me0**2) - 1.0, 1.05)
+        x_prev = np.array([th[i0], self._H_to_H1(Hk_prev) * th[i0], ue_v[i0]])
+        for i in range(i0 + 1, len(s)):
+            ds = s[i] - s[i - 1]
+            ds_target = delta_star[i]
+            def residual(z):
+                t, h1t, u = z
+                t = max(t, 1e-10); u = max(u, 1e-4)
+                H1 = max(h1t / t, 3.01)
+                Hk = self._H1_to_H(H1)
+                Me = float(mach(u))
+                Hcomp = float(self._compressible_H(Hk, Me))
+                c_f = self._compressible_cf(Hk, u * t / nu, Me)
+                dudx = (u - x_prev[2]) / ds
+                r1 = (t - x_prev[0]) / ds - (0.5 * c_f - (Hcomp + 2.0 - Me**2) * t / u * dudx)
+                r2 = (h1t - x_prev[1]) / ds - (0.0306 * (H1 - 3.0)**(-0.6169) - h1t / u * dudx)
+                r3 = (Hcomp * t - ds_target) / max(ds_target, 1e-8)
+                return [r1, r2, r3]
+            from scipy.optimize import fsolve
+            z, info, ok, _ = fsolve(residual, x_prev, full_output=True)
+            if ok != 1 or not np.all(np.isfinite(z)) or z[0] <= 0 or z[2] <= 0:
+                z = x_prev.copy()   # keep the upstream state if the step fails
+            x_prev = np.asarray(z, float)
+            t, h1t, u = x_prev
+            Hk = self._H1_to_H(max(h1t / t, 3.01))
+            Me = float(mach(u))
+            th[i], ue_v[i] = t, u
+            Hc[i] = float(self._compressible_H(Hk, Me))
+            cf[i] = self._compressible_cf(Hk, u * t / nu, Me)
+        return {'ue': ue_v, 'theta': th, 'H': Hc, 'cf': cf, 'delta_star': Hc * th}
+
     def wall_slope_correction(self,
                               xx:         np.ndarray,
                               delta_star: np.ndarray,

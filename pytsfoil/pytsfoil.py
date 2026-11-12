@@ -186,6 +186,8 @@ class PyTSFoil(object):
                         x_blend_start: float = 0.8,
                         use_divergence_check: bool = False,
                         use_te_velocity: bool = False,
+                        use_inverse: bool = False,
+                        H_inverse: float = 1.5,
                         ) -> list:
         '''
         Viscous-inviscid coupling via IBL displacement-thickness wall-slope correction.
@@ -278,6 +280,16 @@ class PyTSFoil(object):
             extrapolated from 99% chord on each surface and averaged, with the
             last 10% of the chord smoothed (Collyer, ARC R&M 3828, Sec. 4.3;
             see ``IBL.trailing_edge_velocity``).
+        use_inverse : bool
+            Whether to solve the turbulent boundary layer in inverse form
+            downstream of the first station where the kinematic shape factor
+            reaches ``H_inverse`` (Howlett, NASA TP-3197: 1.5), with Carter's
+            update of the displacement thickness from the viscous and inviscid
+            edge velocities, δ*_new = δ*_old · u_e,visc / u_e,inv (Carter, NASA
+            TM-78690); upstream the direct solution is kept.  The inverse form
+            continues through separation, so the H bound does not apply there.
+        H_inverse : float
+            Kinematic shape factor at which the inverse form takes over.
         Returns
         -------
         history : list[dict]
@@ -393,6 +405,24 @@ class PyTSFoil(object):
                             x_tr_forced=x_tr_upper)
             lower = ibl.run(xx_foil, mal_ibl, yy=yl_foil,
                             x_tr_forced=x_tr_lower)
+
+            # Semi-inverse coupling downstream of H̄ = H_inverse (Carter; Howlett)
+            if use_inverse:
+                for side, res, mach_ibl, dstar_prev in (('upper', upper, mau_ibl, dstar_u_relaxed),
+                                                        ('lower', lower, mal_ibl, dstar_l_relaxed)):
+                    Hk = (res['H'] + 1.0) / (1.0 + 0.2 * mach_ibl**2) - 1.0
+                    i_sw = np.nonzero((np.arange(len(Hk)) > res['i_tr']) & (Hk >= H_inverse))[0]
+                    if len(i_sw) == 0:
+                        continue
+                    i_sw = int(i_sw[0])
+                    dstar_old = np.clip(res['delta_star'] if dstar_prev is None else dstar_prev, 1e-8, delta_star_max)
+                    inv = ibl.run_inverse(res['s'], res['ue'], dstar_old, res['theta'], res['H'], i_sw)
+                    dstar_new = res['delta_star'].copy()
+                    dstar_new[i_sw:] = dstar_old[i_sw:] * inv['ue'][i_sw:] / res['ue'][i_sw:]
+                    for key in ('theta', 'H', 'cf'):
+                        res[key][i_sw:] = inv[key][i_sw:]
+                    res['delta_star'] = dstar_new
+                    res['i_inverse'] = i_sw
 
             # Clip δ* to physically reasonable range.
             dstar_u = np.clip(upper['delta_star'], 0.0, delta_star_max)

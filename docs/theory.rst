@@ -845,6 +845,20 @@ with shock-induced separation (case 10) :math:`c_l` is 17% high: the computed
 shock is weaker than measured (:math:`\Delta C_p` 0.35 against 0.55), so the
 separated layer behind it does not form.
 
+Semi-inverse coupling
+~~~~~~~~~~~~~~~~~~~~~
+
+``use_inverse=True`` solves the turbulent boundary layer in inverse form
+(``IBL.run_inverse``: δ* prescribed, the edge velocity solved with the same
+momentum, entrainment and :math:`H(\bar H, M_e)` relations) downstream of the
+first station where :math:`\bar H` reaches ``H_inverse`` (1.5, Howlett, NASA
+TP-3197), and updates δ* there by Carter's rule
+:math:`\delta^*_{\rm new} = \delta^*_{\rm old}\,u_{e,v}/u_{e,i}` (NASA
+TM-78690).  It is off by default: on RAE 2822 it lowers :math:`c_l` of cases 9
+and 10 toward the measurements but predicts trailing-edge separation
+(:math:`H` 6 to 8) where AR-138 measures :math:`H \approx 2.3`, and case 6
+drops to 0.685 (measured 0.728).
+
 Divergence Check Correction (DCC)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
