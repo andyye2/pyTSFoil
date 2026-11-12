@@ -51,7 +51,8 @@ class IBL(object):
         cd_friction = ibl.friction_drag(upper, lower)   # friction drag coefficient
     '''
 
-    def __init__(self, Re: float, M_inf: float, gamma: float = 1.4):
+    def __init__(self, Re: float, M_inf: float, gamma: float = 1.4,
+                 H_turbulent_max: Optional[float] = 2.6):
         '''
         Parameters
         ----------
@@ -61,11 +62,21 @@ class IBL(object):
             Freestream Mach number (EMACH from pyTSFoil).
         gamma : float
             Specific heat ratio, default 1.4.
+        H_turbulent_max : float or None
+            Upper bound on the turbulent shape factor H in Head's method
+            (None = no bound). Ludwieg-Tillmann holds for H up to about 2.4,
+            and without a bound the aft lower surface of loaded sections flips
+            between attached (H ~ 3.5) and separated (H ~ 100) flow on
+            successive coupling cycles (the Goldstein singularity of direct
+            coupling). Bounding H keeps δ* continuous; separated-flow lift and
+            drag are then only qualitative.
         '''
         self.Re    = Re
         self.M_inf = M_inf
         self.gamma = gamma
         self.nu    = 1.0 / Re  # chord-normalised kinematic viscosity: nu / (u_inf * c)
+        # Lower bound on H1 equivalent to the bound on H (H1 decreases with H)
+        self.H1_min = 3.01 if H_turbulent_max is None else self._H_to_H1(H_turbulent_max)
 
     # ------------------------------------------------------------------
     # Public API
@@ -222,22 +233,32 @@ class IBL(object):
     @staticmethod
     def repair_dstar(xx: np.ndarray,
                      dstar: np.ndarray,
-                     outlier_sigma: float = 5.0) -> Tuple[np.ndarray, int]:
+                     outlier_sigma: float = 5.0,
+                     x_search: float = 0.9,
+                     x_reference: float = 0.7) -> Tuple[np.ndarray, int]:
         '''
         Detect trailing-edge blow-up in a δ* (or θ) distribution and replace
         the outlier tail with linear extrapolation from the last stable points.
 
         The Head ODE can diverge near the trailing edge when the edge-velocity
-        gradient is large.  This method identifies the first point in the rear
-        half of the surface where |dδ*/dx| exceeds ``outlier_sigma`` times the
-        median |dδ*/dx| over the first 70 % of the surface, then linearly
+        gradient is large.  This method identifies the first point aft of
+        ``x_search`` where |dδ*/dx| exceeds ``outlier_sigma`` times the
+        median |dδ*/dx| ahead of ``x_reference``, then linearly
         extrapolates from the two preceding points to the trailing edge.
+
+        The search starts at x/c = 0.9 rather than mid-chord: a shock near
+        mid-chord raises δ* steeply, and taking that rise for a trailing-edge
+        blow-up extrapolates δ* to several times its value, which lowers the
+        lift, moves the shock and turns the repair off again (a limit cycle
+        on the CRM sections).
 
         Parameters
         ----------
         xx            : (n,) x/c grid
         dstar         : (n,) δ* or θ distribution from run()
         outlier_sigma : detection threshold (multiple of upstream median gradient)
+        x_search      : x/c from which a blow-up is searched for
+        x_reference   : x/c ahead of which the reference gradient is taken
 
         Returns
         -------
@@ -248,14 +269,12 @@ class IBL(object):
         if n < 6:
             return dstar.copy(), n-1
         grad = np.gradient(dstar, xx)
-        i_ref = max(int(0.7 * n), 4)
-        ref = np.median(np.abs(grad[:i_ref])) + 1e-10
+        ref = np.median(np.abs(grad[xx < x_reference])) + 1e-10
         threshold = outlier_sigma * ref
-        i_search = max(int(0.5 * n), 2)
         i_break = None
-        for i in range(i_search, n):
+        for i in np.nonzero(xx >= x_search)[0]:
             if abs(grad[i]) > threshold:
-                i_break = i
+                i_break = int(i)
                 break
         if i_break is None or i_break < 2:
             return dstar.copy(), n-1
@@ -597,6 +616,7 @@ class IBL(object):
         H* formulation would also include a turbulence lag equation for Cτ.
         '''
         nu     = self.nu
+        H1_min = self.H1_min
         theta  = theta_lam.copy()
         H      = H_lam.copy()
         due_ds = np.gradient(ue, s)
@@ -632,7 +652,7 @@ class IBL(object):
             th, H1th = y
             th    = max(min(th, 1.0), 1e-10)   # momentum thickness bounded: (0,1] chord
             H1    = max(H1th / th, 3.01)
-            _H    = self._H1_to_H(H1)
+            _H    = self._H1_to_H(max(H1, H1_min))
             _ue   = float(_ue_f(t))
             _due  = float(_due_f(t))
             _Me   = float(_me_f(t))
@@ -651,10 +671,10 @@ class IBL(object):
             th_t, H1th_t = sol.y[0], sol.y[1]
         else:
             warnings.warn("Head ODE did not converge; falling back to forward Euler.")
-            th_t, H1th_t = self._head_euler(s_t, ue_t, due_t, me_t, th0, H1_0, nu)
+            th_t, H1th_t = self._head_euler(s_t, ue_t, due_t, me_t, th0, H1_0, nu, H1_min)
 
         th_t   = np.maximum(th_t, 1e-10)
-        H1_t   = np.maximum(H1th_t / th_t, 3.01)
+        H1_t   = np.maximum(H1th_t / th_t, H1_min)
         H_t    = np.vectorize(self._H1_to_H)(H1_t)
         cf_t   = np.vectorize(self._ludwieg_tillmann)(H_t, ue_t * th_t / nu)
 
@@ -664,7 +684,7 @@ class IBL(object):
         return theta, H, cf, H * theta
 
     @staticmethod
-    def _head_euler(s, ue, due_ds, me, theta0, H1_0, nu):
+    def _head_euler(s, ue, due_ds, me, theta0, H1_0, nu, H1_min=3.01):
         '''Forward-Euler fallback for Head's ODE (used when RK45 fails).'''
         n     = len(s)
         th    = np.zeros(n);  th[0]   = theta0
@@ -672,7 +692,7 @@ class IBL(object):
         for i in range(n - 1):
             ds    = s[i+1] - s[i]
             H1    = max(H1th[i] / th[i], 3.01)
-            _H    = IBL._H1_to_H(H1)
+            _H    = IBL._H1_to_H(max(H1, H1_min))
             _cf   = IBL._ludwieg_tillmann(_H, ue[i] * th[i] / nu)
             th[i+1]   = max(th[i] + ds*(0.5*_cf
                             - (_H + 2.0 - me[i]**2)*th[i]/(ue[i]+1e-30)*due_ds[i]),

@@ -167,16 +167,20 @@ class PyTSFoil(object):
 
     def run_ibl_coupled(self,
                         ibl: IBL,
-                        n_outer: int = 10,
+                        n_outer: int = 50,
                         x_tr_upper: float | None = None,
                         x_tr_lower: float | None = None,
-                        coupling_relax_final: float = 0.1,
+                        coupling_relax: float = 0.3,
+                        coupling_relax_method: str = 'aitken',
+                        coupling_relax_min: float = 0.05,
+                        cl_tol_outer: float = 2e-3,
+                        n_cl_window: int = 5,
                         mach_smooth_sigma: float = 2.0,
                         slope_smooth_sigma: float = 3.0,
                         delta_star_max: float = 0.05,
                         slope_correction_max: float = 0.1,
-                        maxit_inner: int = 200,
-                        i_outer_repair: int = 3,
+                        maxit_inner: int = 5000,
+                        i_outer_repair: int = 1,
                         use_te_correction: bool = False,
                         te_relax: float|Tuple[float, float] = 0.5,
                         x_blend_start: float = 0.8,
@@ -202,26 +206,39 @@ class PyTSFoil(object):
         2. Extract airfoil-surface Mach numbers (mau / mal).
         3. Smooth Mach distribution to spread TSD shocks (prevents IBL divergence).
         4. Run IBL on both surfaces: Thwaites → Michel → Head.
-        5. Clip δ* and smooth d(δ*)/dx to remove numerical artefacts.
-        6. Update FXU / FXL = base_slope ± dδ*/dx / δ  (with under-relaxation).
+        5. Repair and clip δ*, under-relax it, and smooth d(δ*)/dx.
+        6. Update FXU / FXL = base_slope ± dδ*/dx / δ.
         7. Re-call SETBC(0) to update FXUBC / FXLBC.
-        Repeat n_outer times.
+        Repeat until cl varies by less than ``cl_tol_outer`` over the last
+        ``n_cl_window`` cycles, or for at most ``n_outer`` cycles.
+        Without convergence the cycle with the smallest cl change is kept.
 
         Parameters
         ----------
         ibl : IBL
             A pre-configured IBL instance (Re and M_inf already set).
         n_outer : int
-            Number of outer coupling cycles.
+            Maximum number of outer coupling cycles.
         x_tr_upper : float or None
             Forced transition x/c on the upper surface.
             None → use Michel's criterion.
         x_tr_lower : float or None
             Forced transition x/c on the lower surface.
             None → use Michel's criterion.
-        coupling_relax_final : float
-            The relaxation factor gradually reduces to the specified value
-            through outer iterations to ensure convergence.
+        coupling_relax : float
+            Under-relaxation factor for δ* between outer cycles (1 = no
+            relaxation); the upper bound of the factor with ``'aitken'``.
+        coupling_relax_method : str
+            ``'constant'`` keeps ``coupling_relax``; ``'aitken'`` updates the
+            factor each cycle from the last two δ* residuals (Aitken dynamic
+            relaxation), bounded by ``coupling_relax_min`` and ``coupling_relax``.
+        coupling_relax_min : float
+            Lower bound of the Aitken relaxation factor.
+        cl_tol_outer : float
+            Range of cl (max - min) over the last ``n_cl_window`` cycles
+            accepted as converged.
+        n_cl_window : int
+            Number of outer cycles in the cl convergence window.
         mach_smooth_sigma : float
             Gaussian smoothing sigma (in mesh points) applied to the Mach
             distribution before IBL integration.  Spreads the TSD shock over
@@ -229,14 +246,15 @@ class PyTSFoil(object):
         slope_smooth_sigma : float
             Gaussian smoothing sigma applied to d(δ*)/dx after IBL.
         delta_star_max : float
-            Upper bound on δ* / c clipped before computing the slope correction.
+            Upper bound on δ* / c, applied before the slope correction and
+            again after the trailing-edge correction.
         slope_correction_max : float
             Maximum absolute value of d(δ*)/dx applied to FXU/FXL.
         maxit_inner : int
             Maximum TSD iterations for each warm-start solve inside the outer
             loop.  The first (cold) solve always uses ``config['MAXIT']``.
-            Smaller values (e.g. 50-200) are sufficient because P is already
-            near the solution and the outer loop corrects the residual error.
+            Each warm solve normally stops earlier on its own convergence
+            criterion (e.g. ``CL_WINDOW``).
         i_outer_repair : int
             The designated outer iteration index to start repairing δ* near the
             trailing edge to prevent blow-up.
@@ -258,7 +276,10 @@ class PyTSFoil(object):
         -------
         history : list[dict]
             One dict per outer iteration with keys
-            ``upper``, ``lower`` (IBL result dicts), ``cl``, ``cd_friction``.
+            ``upper``, ``lower`` (IBL result dicts), ``cl``, ``dcl``
+            (cl change from the previous cycle), ``cd_friction``.
+            ``data_summary`` also gets ``ibl_converged``, ``ibl_iterations``
+            and ``ibl_dcl`` (cl change of the kept cycle).
 
         Notes
         -----
@@ -292,7 +313,20 @@ class PyTSFoil(object):
         for k in _io:
             self.config[k] = False
         self.output_surface()
-            
+
+        # Inviscid result of the cold solve, so callers need no separate inviscid run
+        self.compute_wave_drag()
+        self.data_summary['inviscid'] = {
+            'cl':      float(self.data_summary['cl']),
+            'cm':      float(self.data_summary['cm']),
+            'cd_wave': float(self.data_summary['cd']),
+            'cpu':     self.data_summary['cpu'].copy(),
+            'cpl':     self.data_summary['cpl'].copy(),
+            'mau':     self.data_summary['mau'].copy(),
+            'mal':     self.data_summary['mal'].copy(),
+            'cpstar':  float(self.data_summary['cpstar']),
+        }
+
         if use_divergence_check:
             if not self.check_pytsfoil_convergence():
                 if self.config['flag_print_info']:
@@ -329,6 +363,13 @@ class PyTSFoil(object):
 
         history = []
         k_start_repair = min(i_outer_repair - 1, n_outer - 1)
+
+        # Relaxed δ* seen by TSD, cl of the cycles at the target AoA, and the cycle with the smallest cl change
+        dstar_u_relaxed = None
+        dstar_l_relaxed = None
+        cl_window = []
+        converged = False
+        best = None
 
         # Outer coupling loop
         for k in range(n_outer):
@@ -383,30 +424,48 @@ class PyTSFoil(object):
                     upper=False
                 )
 
-            upper['delta_star'] = dstar_u
-            lower['delta_star'] = dstar_l
+                # The correction can exceed the δ* bound, so the bound is applied again
+                dstar_u = np.clip(dstar_u, 0.0, delta_star_max)
+                dstar_l = np.clip(dstar_l, 0.0, delta_star_max)
+
+            # Under-relaxation of δ*; a factor that falls with k/n_outer leaves the first cycles
+            # unrelaxed and makes the result depend on the number of cycles
+            if dstar_u_relaxed is None:
+                dstar_u_relaxed = dstar_u
+                dstar_l_relaxed = dstar_l
+                omega = coupling_relax
+                residual_last = None
+            else:
+                residual = np.concatenate([dstar_u - dstar_u_relaxed, dstar_l - dstar_l_relaxed])
+                if coupling_relax_method == 'aitken' and residual_last is not None:
+                    # Aitken dynamic relaxation (Irons & Tuck 1969; Kuttler & Wall 2008, eq. 44):
+                    # the factor shrinks when successive residuals reverse, which damps the
+                    # cycle-to-cycle oscillation of the aft lower-surface δ*
+                    change = residual - residual_last
+                    if np.dot(change, change) > 0.0:
+                        omega = float(np.clip(-omega * np.dot(residual_last, change) / np.dot(change, change),
+                                              coupling_relax_min, coupling_relax))
+                residual_last = residual
+                dstar_u_relaxed = dstar_u_relaxed + omega * (dstar_u - dstar_u_relaxed)
+                dstar_l_relaxed = dstar_l_relaxed + omega * (dstar_l - dstar_l_relaxed)
+
+            upper['delta_star'] = dstar_u_relaxed
+            lower['delta_star'] = dstar_l_relaxed
 
             # Wall-slope corrections  ±d(δ*)/dx
             slope_u = ibl.wall_slope_correction(
-                xx_foil, dstar_u, upper['s'], upper=True)
+                xx_foil, dstar_u_relaxed, upper['s'], upper=True)
             slope_l = ibl.wall_slope_correction(
-                xx_foil, dstar_l, lower['s'], upper=False)
+                xx_foil, dstar_l_relaxed, lower['s'], upper=False)
 
             # Smooth and clip slope corrections
             slope_u = IBL.clip_and_smooth_slope(slope_u, slope_smooth_sigma, slope_correction_max)
             slope_l = IBL.clip_and_smooth_slope(slope_l, slope_smooth_sigma, slope_correction_max)
 
-            # Update FXU/FXL = base_slope ± dδ*/dx / delta  (with relaxation)
+            # Update FXU/FXL = base_slope ± dδ*/dx / delta
             _r = k / n_outer
-            _coupling_relax = 1 + _r * (coupling_relax_final - 1)  # Linear reduction from initial relax to 0.01
-            if k > 0:
-                _fxu_last = fxu_new.copy()
-                _fxl_last = fxl_new.copy()
-            else:
-                _fxu_last = fxu_base.copy()
-                _fxl_last = fxl_base.copy()
-            fxu_new = _coupling_relax * (fxu_base + slope_u / delta) + (1-_coupling_relax) * _fxu_last
-            fxl_new = _coupling_relax * (fxl_base + slope_l / delta) + (1-_coupling_relax) * _fxl_last
+            fxu_new = fxu_base + slope_u / delta
+            fxl_new = fxl_base + slope_l / delta
 
             tsf.common_data.fxu[:nfoil] = fxu_new.astype(np.float32)
             tsf.common_data.fxl[:nfoil] = fxl_new.astype(np.float32)
@@ -442,10 +501,12 @@ class PyTSFoil(object):
                 self.config[_k] = _v
 
             cd_friction = ibl.friction_drag(upper, lower)
+            dcl = abs(self.data_summary['cl'] - history[-1]['cl']) if history else np.inf
             entry = {
                 'upper': upper,
                 'lower': lower,
                 'cl':    self.data_summary['cl'],
+                'dcl':   dcl,
                 'cd_friction':  cd_friction,
             }
             history.append(entry)
@@ -454,11 +515,30 @@ class PyTSFoil(object):
                 text_aoa = f'  AoA\'={aoa:.3f}°' if aoa != aoa_save else ''
                 print(f"  [IBL {k + 1:2d}/{n_outer}] "
                       f"CL={self.data_summary['cl']:.5f}  "
+                      f"dCL={dcl:.1e}  "
                       f"Cd_f={cd_friction:.5f}  "
                       f"x_tr_u={upper['x_tr']:.3f}  "
                       f"x_tr_l={lower['x_tr']:.3f}  "
                       f"|dδ*/dx|_max_u={np.max(np.abs(slope_u)):.4f}"+text_aoa)
-                
+
+            # Stop when cl settles over a window of cycles, which also rejects a slow drift
+            # of less than the tolerance per cycle; cycles still ramping the AoA do not count
+            if aoa == aoa_save:
+                cl_window.append(self.data_summary['cl'])
+                if best is None or dcl < best['dcl']:
+                    best = {
+                        'k': k, 'dcl': dcl, 'upper': upper, 'lower': lower, 'cd_friction': cd_friction,
+                        'fxu': fxu_new.copy(), 'fxl': fxl_new.copy(),
+                        'p': np.array(tsf.solver_data.p), 'pjump': np.array(tsf.solver_data.pjump),
+                        'circff': float(tsf.solver_data.circff), 'circte': float(tsf.solver_data.circte),
+                        'dub': float(tsf.solver_data.dub),
+                        'converged': self.data_summary['converged'], 'diverged': self.data_summary['diverged'],
+                        'iterations': self.data_summary['iterations'], 'error': self.data_summary['error'],
+                    }
+                if len(cl_window) >= n_cl_window and np.ptp(cl_window[-n_cl_window:]) < cl_tol_outer:
+                    converged = True
+                    break
+
             # Adjust AoA when baseline diverges
             # AoA only functions in BC and PY
             # Mach is too complex, because many variables need to be updated
@@ -466,6 +546,34 @@ class PyTSFoil(object):
                 _t = min(5*_r, 1.0)
                 aoa = _t * aoa_save
                 tsf.common_data.alpha = np.float32(aoa / self._vfact)
+
+        # Without convergence (cycle cap or limit cycle) keep the cycle with the smallest cl change
+        if not converged and best is not None and best['k'] != k:
+            tsf.common_data.fxu[:nfoil] = best['fxu'].astype(np.float32)
+            tsf.common_data.fxl[:nfoil] = best['fxl'].astype(np.float32)
+            self.mesh['fxu'] = best['fxu']
+            self.mesh['fxl'] = best['fxl']
+            tsf.solver_functions.setbc(0)
+            tsf.solver_data.p[...] = best['p']
+            tsf.solver_data.pjump[...] = best['pjump']
+            tsf.solver_data.circff = best['circff']
+            tsf.solver_data.circte = best['circte']
+            tsf.solver_data.dub = best['dub']
+            self.compute_data_summary()
+            for key in ('converged', 'diverged', 'iterations', 'error'):
+                self.data_summary[key] = best[key]
+            self.data_summary['P_field'] = np.array(
+                tsf.solver_data.p[1:jmax + 1, 1:imax + 1], dtype=np.float64)
+            for _k in _io:
+                self.config[_k] = False
+            self.output_surface()
+            for _k, _v in _io.items():
+                self.config[_k] = _v
+            upper, lower, cd_friction = best['upper'], best['lower'], best['cd_friction']
+
+        self.data_summary['ibl_converged'] = converged
+        self.data_summary['ibl_iterations'] = len(history)
+        self.data_summary['ibl_dcl'] = history[-1]['dcl'] if converged or best is None else best['dcl']
 
         # Final repair of δ* to remove any numerical artefacts before storing in data_summary
         upper['theta'], _ = IBL.repair_dstar(xx_foil, upper['theta'])
