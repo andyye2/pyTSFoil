@@ -16,7 +16,7 @@ _IBL_PARAM_KEYS = frozenset({
     'cl_tol_outer', 'n_cl_window',
     'mach_smooth_sigma', 'slope_smooth_sigma', 'delta_star_max',
     'slope_correction_max', 'maxit_inner', 'i_outer_repair',
-    'te_relax', 'x_blend_start', 'use_divergence_check'
+    'te_relax', 'x_blend_start', 'use_divergence_check', 'use_te_velocity'
 })
 
 # Keys handled outside set_config()
@@ -26,7 +26,7 @@ _DIR_KEYS = frozenset({'work_dir', 'output_dir'})
 def run_airfoil_analysis(airfoil_coordinates: np.ndarray,
             Mach: float, AoA_degrees: float, Re: float,
             flag_IBL: bool = True,
-            flag_TEC: bool = True,
+            flag_TEC: bool = False,
             flag_CFS: bool = True,
             flag_DCC: bool = False,
             configs: Dict[str, Any] = {},
@@ -74,7 +74,12 @@ def run_airfoil_analysis(airfoil_coordinates: np.ndarray,
     flag_IBL : bool, optional
         Enable viscous TSD-IBL coupling (default True).
     flag_TEC : bool, optional
-        Enable trailing-edge δ* correction inside IBL (default True).
+        Enable trailing-edge δ* correction inside IBL (default False).  Its
+        target slope (the free-stream direction) has no basis in the
+        viscous-inviscid literature; the default gives the boundary layer a
+        single trailing-edge velocity instead (``use_te_velocity``, Collyer,
+        ARC R&M 3828, Sec. 4.3), which on RAE 2822 cases 6 and 9 gives the
+        measured lift without it.
         Only used when ``flag_IBL=True``.
     flag_CFS : bool, optional
         Enable Correction of Full-Supersonic flow (default True).
@@ -253,7 +258,10 @@ def run_airfoil_analysis(airfoil_coordinates: np.ndarray,
         'delta_star_max':       0.05,
         'slope_correction_max': 0.1,
         'maxit_inner':          5000,
-        'i_outer_repair':       1,
+        # The δ* trailing-edge repair would remove the growth of δ* that the single
+        # trailing-edge velocity produces, so it starts only after the cycle cap
+        'i_outer_repair':       1000,
+        'use_te_velocity':      True,
         'te_relax':             0.5,
         'x_blend_start':        0.9,
     }

@@ -813,6 +813,38 @@ mistaken for it), and
 at :math:`x_{\rm blend}`.  The parameter ``te_relax`` controls how strongly
 the model value is blended in.
 
+The target slope of this correction (the free-stream direction) has no
+counterpart in the viscous-inviscid literature.  On RAE 2822 cases 6 and 9 and
+on CRM sections, switching it off raises :math:`c_l` above the inviscid
+value: the TSD pressure is not continuous at the trailing edge (upper
+:math:`C_p \approx 0.1`, lower :math:`C_p \approx 0.5` to 1.1 just ahead of it),
+so the lower boundary layer is over-decelerated and the upper one too thin,
+which adds camber instead of removing it.
+
+Trailing-edge velocity
+~~~~~~~~~~~~~~~~~~~~~~
+
+This is the default of ``run_airfoil_analysis`` (``use_te_velocity=True``,
+``flag_TEC=False``, ``i_outer_repair=1000``).  ``use_te_velocity=True`` treats
+the trailing edge as in VGK (Collyer, ARC
+R&M 3828, Sec. 4.3): the edge velocity given to the boundary layer is the
+inviscid one up to 99% chord; beyond it each surface is extrapolated linearly,
+the two trailing-edge values are averaged into a single trailing-edge velocity,
+and the last 10% of the chord is smoothed by three passes of
+:math:`\hat q_i = (q_{i-1} + 2 q_i + q_{i+1})/4` with the trailing-edge value
+fixed, blended in between 80% and 90% chord.  It is used with
+``use_te_correction=False`` and without the δ* repair (``i_outer_repair``
+beyond ``n_outer``), which would otherwise remove the trailing-edge growth of
+δ* that the single trailing-edge velocity produces.  On RAE 2822 (Re 6.5e6,
+transition fixed at 3% chord) this gives :math:`c_l` = 0.706 for case 6 at
+α = 2.3° (measured 0.728) and 0.816 for case 9 at α = 2.78° (measured 0.786),
+with the upper δ* at 90%, 95% chord and the trailing edge within about 30%
+of AR-138 Table 6.9 (case 6: 0.0054, 0.0074, 0.0169 against 0.0079, 0.0102,
+0.0129).  The shock is still about 0.2c ahead of the measured position, and
+with shock-induced separation (case 10) :math:`c_l` is 17% high: the computed
+shock is weaker than measured (:math:`\Delta C_p` 0.35 against 0.55), so the
+separated layer behind it does not form.
+
 Divergence Check Correction (DCC)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

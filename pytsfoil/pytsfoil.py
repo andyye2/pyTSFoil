@@ -185,6 +185,7 @@ class PyTSFoil(object):
                         te_relax: float|Tuple[float, float] = 0.5,
                         x_blend_start: float = 0.8,
                         use_divergence_check: bool = False,
+                        use_te_velocity: bool = False,
                         ) -> list:
         '''
         Viscous-inviscid coupling via IBL displacement-thickness wall-slope correction.
@@ -272,6 +273,11 @@ class PyTSFoil(object):
             Whether to check for divergence after the initial cold solve,
             and if so, reset the solution and ramp up AoA over the outer
             iterations to improve stability.
+        use_te_velocity : bool
+            Whether to give the boundary layer a single trailing-edge velocity,
+            extrapolated from 99% chord on each surface and averaged, with the
+            last 10% of the chord smoothed (Collyer, ARC R&M 3828, Sec. 4.3;
+            see ``IBL.trailing_edge_velocity``).
         Returns
         -------
         history : list[dict]
@@ -379,6 +385,8 @@ class PyTSFoil(object):
             # Smooth Mach: prevents IBL ODE from seeing the sharp TSD shock
             mau_ibl = IBL.smooth_mach(mau_foil, mach_smooth_sigma)
             mal_ibl = IBL.smooth_mach(mal_foil, mach_smooth_sigma)
+            if use_te_velocity:
+                mau_ibl, mal_ibl = IBL.trailing_edge_velocity(xx_foil, mau_ibl, mal_ibl)
 
             # Run IBL on both surfaces
             upper = ibl.run(xx_foil, mau_ibl, yy=yu_foil,

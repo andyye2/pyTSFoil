@@ -210,6 +210,54 @@ class IBL(object):
         return gaussian_filter1d(np.maximum(mach, 0.05), sigma=sigma)
 
     @staticmethod
+    def trailing_edge_velocity(xx: np.ndarray,
+                               mach_upper: np.ndarray,
+                               mach_lower: np.ndarray,
+                               x_extrapolate: float = 0.99,
+                               x_smooth: Tuple[float, float] = (0.8, 0.9),
+                               n_smooth: int = 3) -> Tuple[np.ndarray, np.ndarray]:
+        '''
+        Edge Mach numbers near the trailing edge for the boundary layer, following
+        Collyer (ARC R&M 3828, Sec. 4.3): the inviscid velocity at and next to the
+        trailing edge is unreliable, so on each surface it is extrapolated linearly
+        in x from the two points ahead of ``x_extrapolate`` (the last point at which
+        VGK uses the inviscid velocity, about 99% chord), the two trailing-edge values
+        are averaged into a single trailing-edge velocity, and the last 10% of the
+        chord is smoothed by ``n_smooth`` passes of Eq. (78)
+        q̂_i = (q_{i-1} + 2 q_i + q_{i+1}) / 4 with the trailing-edge value fixed,
+        blended linearly into the unsmoothed values between ``x_smooth`` (80% to 90%).
+
+        Parameters
+        ----------
+        xx         : (n,) x/c grid from LE to TE (shared by both surfaces)
+        mach_upper : (n,) upper-surface edge Mach number
+        mach_lower : (n,) lower-surface edge Mach number
+
+        Returns
+        -------
+        mach_upper, mach_lower : (n,) arrays with the trailing-edge treatment
+        '''
+        i0 = int(np.searchsorted(xx, x_extrapolate)) - 1    # last point used from the inviscid solution
+        out = []
+        for mach in (mach_upper, mach_lower):
+            m = np.asarray(mach, float).copy()
+            slope = (m[i0] - m[i0 - 1]) / (xx[i0] - xx[i0 - 1])
+            m[i0 + 1:] = m[i0] + slope * (xx[i0 + 1:] - xx[i0])
+            out.append(m)
+        m_te = 0.5 * (out[0][-1] + out[1][-1])
+        result = []
+        for m in out:
+            # Single trailing-edge value, reached linearly from the last point used
+            m[i0 + 1:] = m[i0] + (m_te - m[i0]) * (xx[i0 + 1:] - xx[i0]) / (xx[-1] - xx[i0])
+            s = m.copy()
+            j = np.nonzero(xx >= x_smooth[0])[0]
+            for _ in range(n_smooth):
+                s[j[:-1]] = 0.25 * (s[j[:-1] - 1] + 2.0 * s[j[:-1]] + s[j[:-1] + 1])
+            w = np.clip((xx - x_smooth[0]) / (x_smooth[1] - x_smooth[0]), 0.0, 1.0)
+            result.append((1.0 - w) * m + w * s)
+        return result[0], result[1]
+
+    @staticmethod
     def clip_and_smooth_slope(arr: np.ndarray,
                               sigma: float,
                               max_val: float) -> np.ndarray:
